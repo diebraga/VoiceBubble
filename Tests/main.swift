@@ -82,4 +82,20 @@ for _ in 0..<100 {
     check(text == result)
     check(Snapshot(text:"A B",range:NSRange(location:2,length:0)).replacing(with:text!) == "A Bonjour, ça va ?B")
 }
+do {
+    func added(_ before: String, _ after: String) -> String? { Dictated(before: before, after: after)?.text }
+    check(added("", "Bonjour.") == "Bonjour.")
+    check(added("\n", "Bonjour.") == "Bonjour.")
+    check(added("Salut", "Salut") == nil)
+    check(added("Salut\n", "Salut\n") == nil)
+    check(added("Salut", "Salut ça va ?") == "ça va ?")
+    check(added("Salut", "Salut ça va ?\n") == "ça va ?")
+    check(added("Salut ", "Salut\u{00A0}ça va ?") == "ça va ?")
+    check(added("test", "the test") == "the")
+    check(added("un deux", "un petit deux") == "petit")
+    check(added("Ligne 1\nLigne 2", "Ligne 1\nLigne 2 fin") == "fin")
+    check(added("Salut", "Bonjour tout le monde") == nil)
+    check(added("Salut", "") == nil)
+    check(Dictated(before: "👍 ok", after: "👍 ok oui")?.range == NSRange(location: 5, length: 4))
+}
 print("\(count) checks passed")

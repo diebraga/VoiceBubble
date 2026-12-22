@@ -25,6 +25,33 @@ struct Snapshot: Equatable {
     }
 }
 
+// Finds what dictation added around a draft that was already in the composer.
+// Returns nil if any of the draft changed, so its words are never taken for dictation.
+struct Dictated: Equatable {
+    let text: String
+    let range: NSRange
+    init?(before: String, after: String) {
+        func plain(_ s: String) -> [Character] { Array(s.replacingOccurrences(of: "\u{00A0}", with: " ")) }
+        let b = plain(before.trimmingCharacters(in: .newlines)), a = plain(after), raw = Array(after)
+        guard a.count > b.count, a.count == raw.count else { return nil }
+        let added = a.count - b.count
+        // Repeated letters can allow several positions. Take the last one outside a word.
+        let fits = (0...b.count).filter { a[..<$0] == b[..<$0] && a[($0+added)...] == b[$0...] }
+        func insideWord(_ i: Int) -> Bool { i > 0 && i < b.count && !b[i-1].isWhitespace && !b[i].isWhitespace }
+        // An editor may close the text with a line break that is not part of the draft.
+        if fits.isEmpty {
+            guard after.last?.isNewline == true, let d = Dictated(before: before, after: String(after.dropLast())) else { return nil }
+            self = d
+            return
+        }
+        let i = fits.last { !insideWord($0) } ?? fits.last!
+        let piece = String(raw[i..<i+added])
+        text = b.isEmpty ? piece : piece.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        range = NSRange(location: String(raw[..<i]).utf16.count, length: piece.utf16.count)
+    }
+}
+
 enum Command {
     case start, finish, cancel
     init?(_ label: String) {

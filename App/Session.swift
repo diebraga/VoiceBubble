@@ -2,7 +2,26 @@ import Cocoa
 
 enum Phase { case idle, starting, listening, waiting, success, error }
 
+// The app whose own dictation does the transcription.
+enum Engine: String, CaseIterable {
+    case chatgpt, claude
+    static var current: Engine {
+        get { Engine(rawValue: UserDefaults.standard.string(forKey: "engine") ?? "") ?? .chatgpt }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "engine") }
+    }
+    var name: String { self == .chatgpt ? "ChatGPT" : "Claude" }
+    var ids: [String] { self == .chatgpt ? ["com.openai.codex","com.openai.chat"] : ["com.anthropic.claudefordesktop"] }
+    var installed: Bool { ids.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil } }
+    // Claude has no cancel button: stop, then discard the text.
+    var cancelCommand: Command { self == .chatgpt ? .cancel : .finish }
+    func press(_ button: AXUIElement, in app: NSRunningApplication) async -> Bool {
+        if self == .chatgpt { return await Composer.pressSpace(button, in: app) }
+        return AXUIElementPerformAction(button, "AXPress" as CFString) == .success
+    }
+}
+
 @MainActor final class Session {
+    private var engine = Engine.current
     var phase = Phase.idle
     var display: (Phase, String) -> Void = { _,_ in }
     let meter = Meter()
@@ -26,8 +45,7 @@ enum Phase { case idle, starting, listening, waiting, success, error }
     private var deadline: Task<Void, Never>?
     private var stopConfirmed = false
     // A transcript still in ChatGPT after a failed insertion. The next click retries it.
-    private var retained: (text: String, source: Composer, client: NSRunningApplication)?
-    private let ids = ["com.openai.codex","com.openai.chat"]
+    private var retained: (full: String, source: Composer, client: NSRunningApplication)?
 
     func show(_ p: Phase, _ message: String) {
         phase = p
@@ -56,13 +74,13 @@ enum Phase { case idle, starting, listening, waiting, success, error }
                 retained = nil
                 let front = frontmost()
                 if front?.processIdentifier != r.client.processIdentifier, r.source.active(r.client),
-                   let editor = r.source.resultField(), editor.value == r.text {
+                   let editor = r.source.resultField(), editor.value == r.full {
                     show(.waiting, "Inserting")
                     Task {
                         var target: Destination?
                         if let front { target = await Destination.find(front) }
                         guard token == generation else { return }
-                        await deliver(token, r.text, editor, r.source, r.client, target)
+                        await deliver(token, r.full, editor, r.source, r.client, target)
                     }
                     return
                 }
@@ -86,21 +104,39 @@ enum Phase { case idle, starting, listening, waiting, success, error }
         guard let chat, let source else { end("Cancelled"); return }
         generation += 1
         let token = generation
+        // Claude writes while listening, and either app may still deliver once stopped.
+        let expectsText = engine == .claude || phase == .waiting
         deadline?.cancel()
         meter.stop()
         show(.starting, "Cancelling")
         Task {
             // Never leave the microphone open silently.
             var stopped = !source.recordingVisible()
-            if !stopped { stopped = await operate(chat, { source.control(.cancel) }, until: { !source.recordingVisible() }) }
+            if !stopped { stopped = await operate(chat, { source.control(engine.cancelCommand) }, until: { !source.recordingVisible() }) }
+            if stopped && expectsText { await discard(source) }
             guard token == generation else { return }
-            end(stopped ? "Cancelled" : "Could not cancel. Check the ChatGPT microphone.")
+            end(stopped ? "Cancelled" : "Could not cancel. Check the \(engine.name) microphone.")
             // A cancellation the user asked for is not an error.
             if stopped { show(.idle, "Start dictation") }
         }
     }
+    // Wait for the late text to settle, then take out only what was dictated.
+    private func discard(_ source: Composer) async {
+        var last = "", same = 0
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(200))
+            let text = source.resultField()?.value ?? ""
+            same = text == last ? same + 1 : 0
+            last = text
+            if same >= 4, Dictated(before: source.draft, after: text) != nil { break }
+        }
+        if let editor = source.resultField(), let dictated = Dictated(before: source.draft, after: last) {
+            _ = await source.remove(dictated, from: last, in: editor)
+        }
+    }
     func start(_ token: Int) async {
         guard token == generation else { return }
+        engine = Engine.current
         guard AXIsProcessTrusted() else {
             if requestedAccess {
                 end("Accessibility still blocked. Remove VoiceBubble and add /Applications/VoiceBubble.app again.")
@@ -112,31 +148,28 @@ enum Phase { case idle, starting, listening, waiting, success, error }
             _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
             return
         }
-        var found = ids.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
-        if found == nil, let url = ids.compactMap({NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)}).first {
+        var found = engine.ids.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
+        if found == nil, let url = engine.ids.compactMap({NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)}).first {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
             found = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
         }
         guard token == generation else { return }
-        guard let client = found else { end("Open ChatGPT first"); return }
+        guard let client = found else { end("Open \(engine.name) first"); return }
         chat = client
         if let front = frontmost() { Destination.expose(front) }
-        let root = AXUIElementCreateApplication(client.processIdentifier)
         // Electron may expose its document only after accessibility is requested.
-        if client.bundleIdentifier == "com.openai.codex" {
-            AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        }
+        Destination.expose(client)
         for _ in 0..<5 {
             try? await Task.sleep(for: .milliseconds(300))
             guard token == generation else { return }
             if let composer = Composer(client), composer.active(client) {
                 let started = await operate(client, { composer.control(.start) }, until: { composer.recordingVisible() })
                 guard token == generation else {
-                    if started { _ = await operate(client, { composer.control(.cancel) }, until: { !composer.recordingVisible() }) }
+                    if started { _ = await operate(client, { composer.control(engine.cancelCommand) }, until: { !composer.recordingVisible() }) }
                     return
                 }
-                guard started else { end("ChatGPT did not start recording. Check its window."); return }
+                guard started else { end("\(engine.name) did not start recording. Check its window."); return }
                 source = composer
                 show(.listening, "Finish dictation")
                 if UserDefaults.standard.bool(forKey: "meter") {
@@ -155,11 +188,11 @@ enum Phase { case idle, starting, listening, waiting, success, error }
                 return
             }
         }
-        guard let w = Composer.mainWindow(client) else { end("Restore the ChatGPT window."); return }
+        guard let w = Composer.mainWindow(client) else { end("Restore the \(engine.name) window."); return }
         if Composer.button(.start, in: Composer.nodes(w,limit:1800)) == nil {
-            end("Dictate unavailable. Check the ChatGPT microphone.")
+            end("Dictate unavailable. Check the \(engine.name) microphone.")
         } else {
-            end("Cannot verify an empty input. Your draft is safe.")
+            end("Cannot find the \(engine.name) message box.")
         }
     }
     private func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
@@ -174,14 +207,14 @@ enum Phase { case idle, starting, listening, waiting, success, error }
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
         return await until(1.5) { app.isActive }
     }
-    // Press one ChatGPT button for real and confirm its effect. ChatGPT stays behind the
+    // Press one dictation button for real and confirm its effect. The app stays behind the
     // user's windows; it only comes forward briefly if it ignores the background press.
     private func operate(_ client: NSRunningApplication, _ find: () -> AXUIElement?, until done: () -> Bool) async -> Bool {
-        if let button = find(), await Composer.pressSpace(button, in: client), await until(2, done) { return true }
+        if let button = find(), await engine.press(button, in: client), await until(2, done) { return true }
         if done() { return true }
         let previous = frontmost()
         var ok = false
-        if await bringForward(client), let button = find(), await Composer.pressSpace(button, in: client) {
+        if await bringForward(client), let button = find(), await engine.press(button, in: client) {
             ok = await until(2.5, done)
         }
         if let previous, previous != client { _ = await bringForward(previous) }
@@ -192,8 +225,8 @@ enum Phase { case idle, starting, listening, waiting, success, error }
         deadline = Task {
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard generation == token, phase == .waiting else { return }
-            end(stopConfirmed ? "No transcript received. Check the ChatGPT draft and microphone."
-                              : "Could not confirm stop. Check the ChatGPT microphone.")
+            end(stopConfirmed ? "No transcript received. Check the \(engine.name) draft and microphone."
+                              : "Could not confirm stop. Check the \(engine.name) microphone.")
         }
     }
 
@@ -227,7 +260,8 @@ enum Phase { case idle, starting, listening, waiting, success, error }
             guard token == generation else { return }
             let sample = await Task.detached { () -> (AXUIElement, String)? in
                 guard source.active(client), let editor = source.resultField(),
-                      let value = editor.value, !value.isEmpty else { return nil }
+                      let value = editor.value,
+                      Dictated(before: source.draft, after: value) != nil else { return nil }
                 // With text in the editor, Dictate may be replaced by Send.
                 // Never require that the original microphone reappear.
                 guard TranscriptGate.ready(pressed: didPress,
@@ -239,31 +273,30 @@ enum Phase { case idle, starting, listening, waiting, success, error }
             guard let text = stable.accept(sample?.1, finished: sample != nil),
                   let editor = sample?.0 else { continue }
             deadline?.cancel()
-            if delivery == .composer { end("Dictated in ChatGPT", success:true); return }
+            if delivery == .composer { end("Dictated in \(engine.name)", success:true); return }
             await deliver(token, text, editor, source, client, delivery == .field ? destination : nil)
             return
         }
     }
-    private func deliver(_ token: Int, _ text: String, _ editor: AXUIElement, _ source: Composer,
+    private func deliver(_ token: Int, _ full: String, _ editor: AXUIElement, _ source: Composer,
                          _ client: NSRunningApplication, _ target: Destination?) async {
         func keep(_ reason: String) {
-            retained = (text, source, client)
+            retained = (full, source, client)
             end(reason + " Put the cursor in a field, then click the bubble to insert the text.")
         }
         guard let target else { keep("No editable cursor."); return }
         AXUIElementSetMessagingTimeout(editor, 0.7)
         AXUIElementSetMessagingTimeout(target.field, 0.7)
-        guard editor.value == text, let expected = target.insert(target.original.spaced(text)) else {
+        guard editor.value == full, let dictated = Dictated(before: source.draft, after: full),
+              let expected = target.insert(target.original.spaced(dictated.text)) else {
             keep("Could not insert here."); return
         }
         let inserted = await until(1.5) { target.field.value.map { Snapshot.same($0, expected) } ?? false }
         guard generation == token else { return }
         // Something may already be in the field, so an automatic retry could duplicate it.
-        guard inserted else { end("Check insertion. Text retained in ChatGPT."); return }
-        source.clearIfUnchanged(text, in: editor)
-        // The editor empties asynchronously and may report a lone line break.
-        let cleared = await until(1) { editor.value?.trimmingCharacters(in: .whitespacesAndNewlines) == "" }
+        guard inserted else { end("Check insertion. Text retained in \(engine.name)."); return }
+        let cleared = await source.remove(dictated, from: full, in: editor)
         guard generation == token else { return }
-        end(cleared ? "Inserted" : "Inserted. Clear ChatGPT before reuse.", success: true)
+        end(cleared ? "Inserted" : "Inserted. A copy stayed in \(engine.name).", success: true)
     }
 }

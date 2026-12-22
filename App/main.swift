@@ -4,6 +4,8 @@ import ServiceManagement
 // Grows and brightens slightly under the pointer. Reduce Motion keeps only the highlight.
 class HoverButton: NSButton {
     private(set) var hovering = false
+    var hoverScale: CGFloat { 1.08 }
+    var onHover: (Bool) -> Void = { _ in }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -15,10 +17,11 @@ class HoverButton: NSButton {
     func hover(_ on: Bool) {
         guard on != hovering else { return }
         hovering = on
+        onHover(on)
         needsDisplay = true
         wantsLayer = true
         guard let layer else { return }
-        let scale: CGFloat = on && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1.08 : 1
+        let scale: CGFloat = on && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? hoverScale : 1
         // Scale around the center whatever anchor AppKit gave the layer.
         let a = CGPoint(x: bounds.width*(0.5-layer.anchorPoint.x), y: bounds.height*(0.5-layer.anchorPoint.y))
         let target = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(a.x,a.y,0),scale,scale,1),-a.x,-a.y,0)
@@ -32,23 +35,49 @@ class HoverButton: NSButton {
     }
 }
 
-final class CancelButton: HoverButton {
+// Small round button beside the bubble.
+final class SideButton: HoverButton {
+    var symbol = ""
+    var highlight = NSColor.systemRed
     override func draw(_ dirtyRect: NSRect) {
         let d = bounds.width
-        let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 2,dy: 2))
-        (hovering ? NSColor.systemRed : NSColor(calibratedRed: 0.16, green: 0.18, blue: 0.25, alpha: 1)).setFill()
+        let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5,dy: 1.5))
+        (hovering ? highlight : NSColor(calibratedRed: 0.16, green: 0.18, blue: 0.25, alpha: 1)).setFill()
         disk.fill()
         NSColor.white.withAlphaComponent(hovering ? 1 : 0.6).setStroke()
-        disk.lineWidth = 1.5
+        disk.lineWidth = 1.2
         disk.stroke()
-        let cross = NSBezierPath()
-        let i = d*0.35
-        cross.move(to: NSPoint(x: i,y: i)); cross.line(to: NSPoint(x: d-i,y: d-i))
-        cross.move(to: NSPoint(x: i,y: d-i)); cross.line(to: NSPoint(x: d-i,y: i))
-        cross.lineWidth = 2.2
-        cross.lineCapStyle = .round
-        NSColor.white.setStroke()
-        cross.stroke()
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: d*0.44,weight: .bold).applying(.init(paletteColors: [.white]))) else { return }
+        image.draw(in: NSRect(x: (d-image.size.width)/2,y: (d-image.size.height)/2,width: image.size.width,height: image.size.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}
+
+// One large, easy to hit choice in the engine panel.
+final class EngineRow: HoverButton {
+    let engine: Engine
+    override var hoverScale: CGFloat { 1 }
+    init(_ engine: Engine) {
+        self.engine = engine
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let chosen = Engine.current == engine
+        NSColor.white.withAlphaComponent(hovering && isEnabled ? 0.18 : chosen ? 0.1 : 0.03).setFill()
+        NSBezierPath(roundedRect: bounds,xRadius: 9,yRadius: 9).fill()
+        let text = NSAttributedString(string: isEnabled ? engine.name : engine.name + " (not installed)", attributes: [
+            .font: NSFont.systemFont(ofSize: 15,weight: chosen ? .semibold : .regular),
+            .foregroundColor: NSColor.white.withAlphaComponent(isEnabled ? 1 : 0.4)])
+        text.draw(at: NSPoint(x: 14,y: (bounds.height-text.size().height)/2))
+        if chosen, let check = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14,weight: .bold).applying(.init(paletteColors: [.systemMint]))) {
+            check.draw(in: NSRect(x: bounds.width-14-check.size.width,y: (bounds.height-check.size.height)/2,width: check.size.width,height: check.size.height),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
     }
 }
 
@@ -123,28 +152,121 @@ final class Bubble: HoverButton {
     var notice: NSPopover?
     private let badge = NSPanel(contentRect: NSRect(x:0,y:0,width:82,height:26),
                                 styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
-    private let cancelPanel = NSPanel(contentRect: NSRect(x:0,y:0,width:28,height:28),
-                                      styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
-    private let cancelButton = CancelButton()
-    private func placeCancel() {
-        let size = max(28,panel.frame.width*0.36)
-        let area = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
-        // Sit on the top right corner, kept fully on screen.
-        cancelPanel.setFrame(NSRect(x: min(area.maxX-size,panel.frame.maxX-size*0.72),
-                                    y: min(area.maxY-size,panel.frame.maxY-size*0.72),width:size,height:size),display:true)
+    // None of these take the keyboard focus from the app being dictated into.
+    private static func floating(_ view: NSView) -> NSPanel {
+        let p = NSPanel(contentRect: view.frame, styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
+        p.contentView = view
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hidesOnDeactivate = false
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+        return p
     }
-    private func showCancel(_ visible: Bool) {
-        guard visible else {
-            if cancelPanel.parent != nil { panel.removeChildWindow(cancelPanel) }
-            cancelPanel.orderOut(nil)
-            cancelButton.hover(false)
-            return
+    private let cancelButton = SideButton()
+    private let toolButton = SideButton()
+    private lazy var cancelPanel = Self.floating(cancelButton)
+    private lazy var toolPanel = Self.floating(toolButton)
+    private lazy var enginePanel = Self.floating(engineView())
+    private var toolHide: Task<Void, Never>?
+    private var outsideClick: Any?
+
+    private func setUp(_ b: SideButton, _ symbol: String, _ highlight: NSColor, _ label: String, _ action: Selector) {
+        b.symbol = symbol
+        b.highlight = highlight
+        b.title = ""
+        b.isBordered = false
+        b.target = self
+        b.action = action
+        b.toolTip = label
+        b.setAccessibilityLabel(label)
+    }
+    private func placeSides() {
+        let size = max(20,panel.frame.width*0.3), f = panel.frame
+        let area = (panel.screen ?? NSScreen.main)?.visibleFrame ?? f
+        // X on the top right corner, tool on the right edge (left if there is no room).
+        cancelPanel.setFrame(NSRect(x: min(area.maxX-size,f.maxX-size*0.72),
+                                    y: min(area.maxY-size,f.maxY-size*0.72),width:size,height:size),display:true)
+        let x = f.maxX-2+size > area.maxX ? f.minX+2-size : f.maxX-2
+        toolPanel.setFrame(NSRect(x:x,y:f.midY-size/2,width:size,height:size),display:true)
+    }
+    private func attach(_ child: NSPanel, _ visible: Bool) {
+        if visible {
+            placeSides()
+            if child.parent == nil { panel.addChildWindow(child, ordered:.above) }
+            child.orderFrontRegardless()
+        } else {
+            if child.parent != nil { panel.removeChildWindow(child) }
+            child.orderOut(nil)
+            (child.contentView as? HoverButton)?.hover(false)
         }
-        placeCancel()
-        if cancelPanel.parent == nil { panel.addChildWindow(cancelPanel, ordered:.above) }
-        cancelPanel.orderFrontRegardless()
     }
     @objc func cancelTap() { session.cancel() }
+
+    private var busy: Bool { [.starting,.listening,.waiting].contains(session.phase) }
+    private func hoverChanged() {
+        toolHide?.cancel()
+        if button.hovering || toolButton.hovering {
+            if !busy && !toolPanel.isVisible { attach(toolPanel,true) }
+            return
+        }
+        // Leave time to reach the tool without precise or fast movement.
+        toolHide = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            guard let self, !self.enginePanel.isVisible else { return }
+            self.attach(self.toolPanel,false)
+        }
+    }
+    private func engineView() -> NSView {
+        let view = NSView(frame: NSRect(x:0,y:0,width:220,height:134))
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 14
+        view.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.08, blue: 0.15, alpha: 0.98).cgColor
+        view.layer?.borderWidth = 1
+        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        let title = NSTextField(labelWithString: "Dictate with")
+        title.font = .systemFont(ofSize: 12, weight: .medium)
+        title.textColor = NSColor.white.withAlphaComponent(0.65)
+        title.frame = NSRect(x:22,y:108,width:180,height:16)
+        view.addSubview(title)
+        for (i,engine) in Engine.allCases.enumerated() {
+            let row = EngineRow(engine)
+            row.frame = NSRect(x:8,y:CGFloat(56-i*48),width:204,height:44)
+            row.target = self
+            row.action = #selector(pickEngine(_:))
+            view.addSubview(row)
+        }
+        return view
+    }
+    @objc func toolTap() {
+        if enginePanel.isVisible { closeEngines(); return }
+        let f = panel.frame, size = enginePanel.frame.size
+        let area = (panel.screen ?? NSScreen.main)?.visibleFrame ?? f
+        for case let row as EngineRow in enginePanel.contentView?.subviews ?? [] {
+            row.isEnabled = row.engine.installed
+            row.setAccessibilityLabel(row.engine.name + (Engine.current == row.engine ? ", selected" : ""))
+            row.needsDisplay = true
+        }
+        enginePanel.setFrameOrigin(NSPoint(x: max(area.minX,min(area.maxX-size.width,f.midX-size.width/2)),
+                                           y: f.minY-size.height-6 < area.minY ? f.maxY+6 : f.minY-size.height-6))
+        panel.addChildWindow(enginePanel, ordered:.above)
+        enginePanel.orderFrontRegardless()
+        outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown,.rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeEngines() }
+        }
+    }
+    private func closeEngines() {
+        if let outsideClick { NSEvent.removeMonitor(outsideClick) }
+        outsideClick = nil
+        attach(enginePanel,false)
+        for case let row as EngineRow in enginePanel.contentView?.subviews ?? [] { row.hover(false) }
+        hoverChanged()
+    }
+    @objc func pickEngine(_ row: EngineRow) {
+        Engine.current = row.engine
+        closeEngines()
+        menu()
+    }
     private func waitingBadge(_ visible: Bool) {
         guard visible else {
             if badge.parent != nil { panel.removeChildWindow(badge) }
@@ -202,18 +324,10 @@ final class Bubble: HoverButton {
         button.target = self
         button.action = #selector(tap)
         panel.contentView = button
-        cancelButton.title = ""
-        cancelButton.isBordered = false
-        cancelButton.target = self
-        cancelButton.action = #selector(cancelTap)
-        cancelButton.toolTip = "Cancel dictation"
-        cancelButton.setAccessibilityLabel("Cancel dictation")
-        cancelPanel.contentView = cancelButton
-        cancelPanel.isOpaque = false
-        cancelPanel.backgroundColor = .clear
-        cancelPanel.hidesOnDeactivate = false
-        cancelPanel.level = panel.level
-        cancelPanel.collectionBehavior = panel.collectionBehavior
+        setUp(cancelButton,"xmark",.systemRed,"Cancel dictation",#selector(cancelTap))
+        setUp(toolButton,"wrench.adjustable.fill",.systemBlue,"Choose the dictation app",#selector(toolTap))
+        button.onHover = { [weak self] _ in self?.hoverChanged() }
+        toolButton.onHover = { [weak self] _ in self?.hoverChanged() }
         _ = panel.setFrameUsingName("Bubble")
         resize()
         panel.orderFrontRegardless()
@@ -234,13 +348,17 @@ final class Bubble: HoverButton {
             frame.origin.y = max(area.minY,min(frame.minY,area.maxY-size))
             panel.setFrame(frame,display:true)
         }
-        if cancelPanel.isVisible { placeCancel() }
+        placeSides()
     }
     @objc func tap() { session.click() }
     func render(_ phase: Phase, _ message: String) {
         notice?.close()
         waitingBadge(phase == .waiting)
-        showCancel(phase == .listening || phase == .waiting)
+        attach(cancelPanel,phase == .listening || phase == .waiting)
+        if busy {
+            if enginePanel.isVisible { closeEngines() }
+            attach(toolPanel,false)
+        }
         timer?.invalidate()
         button.phase = phase
         button.setAccessibilityLabel(message)
@@ -250,7 +368,7 @@ final class Bubble: HoverButton {
         if phase == .listening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && prefs.bool(forKey:"meter") {
             timer = Timer.scheduledTimer(timeInterval:0.055,target:self,selector:#selector(tick),userInfo:nil,repeats:true)
         }
-        if phase == .error || message.contains("Clear ChatGPT") {
+        if phase == .error || message.contains("A copy stayed") {
             let pop = NSPopover()
             let vc = NSViewController()
             let label = NSTextField(wrappingLabelWithString:message)
@@ -281,6 +399,10 @@ final class Bubble: HoverButton {
             item.state = checked ? .on : .off
         }
         if [.listening,.starting,.waiting].contains(session.phase) { add("Cancel transfer","cancel") }
+        for engine in Engine.allCases where engine.installed && !busy {
+            add("Dictate with \(engine.name)","engine-\(engine.rawValue)",Engine.current == engine)
+        }
+        m.addItem(.separator())
         for size in [48,56,64,80,96,120] { add("\(size) pt",String(size),size == prefs.integer(forKey:"size")) }
         m.addItem(.separator())
         for (title,key) in [("Lock position","locked"),("Voice animation","meter"),("Sound cues","sounds")] {
@@ -301,6 +423,11 @@ final class Bubble: HoverButton {
         guard let key = item.representedObject as? String else { return }
         if key.hasPrefix("quiet-"), let n = Int(key.dropFirst(6)) {
             prefs.set(n,forKey:"silence")
+            menu()
+            return
+        }
+        if key.hasPrefix("engine-"), let engine = Engine(rawValue: String(key.dropFirst(7))) {
+            Engine.current = engine
             menu()
             return
         }

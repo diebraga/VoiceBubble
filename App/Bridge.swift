@@ -112,6 +112,7 @@ struct Composer {
     let container: AXUIElement
     let anchors: [AXUIElement]
     let originalRole: String
+    let draft: String
 
     static func mainWindow(_ app: NSRunningApplication) -> AXUIElement? {
         let root = AXUIElementCreateApplication(app.processIdentifier)
@@ -140,7 +141,9 @@ struct Composer {
             return buttons[index]
         }
         let matches = nodes.filter { n in
-            guard n.read("AXRole") as? String == "AXButton", n.read("AXEnabled") as? Bool == true else { return false }
+            let role = n.read("AXRole") as? String
+            // Claude exposes Dictate as a toggle until recording starts.
+            guard role == "AXButton" || (command == .start && role == "AXCheckBox"), n.read("AXEnabled") as? Bool == true else { return false }
             let labels = ["AXTitle","AXDescription","AXHelp"].compactMap { n.read($0) as? String }
             return labels.contains { Command($0) == command } &&
                 !labels.contains { $0.lowercased().contains("send") }
@@ -157,7 +160,8 @@ struct Composer {
             let nodes = Self.nodes(p, limit: 100)
             guard nodes.count < 100 else { break }
             let fields = nodes.filter { $0.field && $0.read("AXRole") as? String != "AXComboBox" }
-            if fields.count == 1, let f = fields.first, f.value?.trimmingCharacters(in: .newlines) == "" {
+            if fields.count == 1, let f = fields.first, let value = f.value {
+                draft = value.trimmingCharacters(in: .newlines)
                 window = w; field = f; container = p
                 originalRole = f.read("AXRole") as? String ?? ""
                 // Retain small ancestors before the recording bar replaces the editor.
@@ -255,8 +259,30 @@ struct Composer {
         }
         return true
     }
-    func clearIfUnchanged(_ text: String, in field: AXUIElement) {
-        guard field.writable("AXValue"), field.value == text else { return }
-        AXUIElementSetAttributeValue(field, "AXValue" as CFString, "" as CFString)
+    // Take the dictation back out, leaving the user's own draft as it was.
+    func remove(_ dictated: Dictated, from full: String, in field: AXUIElement) async -> Bool {
+        func restored() async -> Bool {
+            for _ in 0..<10 {
+                if let v = field.value, Snapshot.same(v, draft) { return true }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            return false
+        }
+        guard field.value == full else { return false }
+        // Deleting only the dictated range keeps mentions and formatting in a rich draft.
+        if !draft.isEmpty {
+            var range = CFRange(location: dictated.range.location, length: dictated.range.length)
+            if let v = AXValueCreate(.cfRange, &range),
+               AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, v) == .success {
+                try? await Task.sleep(for: .milliseconds(80))
+                if field.read("AXSelectedText") as? String == (full as NSString).substring(with: dictated.range) {
+                    AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, "" as CFString)
+                    if await restored() { return true }
+                }
+            }
+        }
+        guard field.writable("AXValue"), field.value == full else { return false }
+        AXUIElementSetAttributeValue(field, "AXValue" as CFString, draft as CFString)
+        return await restored()
     }
 }
