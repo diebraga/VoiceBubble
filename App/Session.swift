@@ -95,6 +95,8 @@ enum Phase { case idle, starting, listening, waiting, success, error }
             if !stopped { stopped = await operate(chat, { source.control(.cancel) }, until: { !source.recordingVisible() }) }
             guard token == generation else { return }
             end(stopped ? "Cancelled" : "Could not cancel. Check the ChatGPT microphone.")
+            // A cancellation the user asked for is not an error.
+            if stopped { show(.idle, "Start dictation") }
         }
     }
     func start(_ token: Int) async {

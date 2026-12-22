@@ -1,13 +1,63 @@
 import Cocoa
 import ServiceManagement
 
-final class Bubble: NSButton {
+// Grows and brightens slightly under the pointer. Reduce Motion keeps only the highlight.
+class HoverButton: NSButton {
+    private(set) var hovering = false
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited,.activeAlways,.inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+    func hover(_ on: Bool) {
+        guard on != hovering else { return }
+        hovering = on
+        needsDisplay = true
+        wantsLayer = true
+        guard let layer else { return }
+        let scale: CGFloat = on && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1.08 : 1
+        // Scale around the center whatever anchor AppKit gave the layer.
+        let a = CGPoint(x: bounds.width*(0.5-layer.anchorPoint.x), y: bounds.height*(0.5-layer.anchorPoint.y))
+        let target = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(a.x,a.y,0),scale,scale,1),-a.x,-a.y,0)
+        let animation = CABasicAnimation(keyPath: "transform")
+        animation.fromValue = layer.presentation()?.transform ?? layer.transform
+        animation.toValue = target
+        animation.duration = 0.16
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.transform = target
+        layer.add(animation, forKey: "hover")
+    }
+}
+
+final class CancelButton: HoverButton {
+    override func draw(_ dirtyRect: NSRect) {
+        let d = bounds.width
+        let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 2,dy: 2))
+        (hovering ? NSColor.systemRed : NSColor(calibratedRed: 0.16, green: 0.18, blue: 0.25, alpha: 1)).setFill()
+        disk.fill()
+        NSColor.white.withAlphaComponent(hovering ? 1 : 0.6).setStroke()
+        disk.lineWidth = 1.5
+        disk.stroke()
+        let cross = NSBezierPath()
+        let i = d*0.35
+        cross.move(to: NSPoint(x: i,y: i)); cross.line(to: NSPoint(x: d-i,y: d-i))
+        cross.move(to: NSPoint(x: i,y: d-i)); cross.line(to: NSPoint(x: d-i,y: i))
+        cross.lineWidth = 2.2
+        cross.lineCapStyle = .round
+        NSColor.white.setStroke()
+        cross.stroke()
+    }
+}
+
+final class Bubble: HoverButton {
     var phase = Phase.idle
     var levels = Array(repeating: CGFloat(0), count: 5)
     var dragStart = NSPoint.zero
     var moved = false
     var locked: Bool { UserDefaults.standard.bool(forKey: "locked") }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         dragStart = event.locationInWindow
         moved = false
@@ -41,7 +91,7 @@ final class Bubble: NSButton {
         let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 5,dy: 5))
         NSColor(calibratedRed: 0.025, green: 0.05, blue: 0.12, alpha: 0.96).setFill()
         disk.fill()
-        tint.withAlphaComponent(phase == .idle ? 0.35 : 1).setStroke()
+        tint.withAlphaComponent(phase == .idle && !hovering ? 0.35 : 1).setStroke()
         disk.lineWidth = 2
         disk.stroke()
         if phase == .listening && levels.contains(where: { $0 > 0 }) {
@@ -73,6 +123,28 @@ final class Bubble: NSButton {
     var notice: NSPopover?
     private let badge = NSPanel(contentRect: NSRect(x:0,y:0,width:82,height:26),
                                 styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
+    private let cancelPanel = NSPanel(contentRect: NSRect(x:0,y:0,width:28,height:28),
+                                      styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
+    private let cancelButton = CancelButton()
+    private func placeCancel() {
+        let size = max(28,panel.frame.width*0.36)
+        let area = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+        // Sit on the top right corner, kept fully on screen.
+        cancelPanel.setFrame(NSRect(x: min(area.maxX-size,panel.frame.maxX-size*0.72),
+                                    y: min(area.maxY-size,panel.frame.maxY-size*0.72),width:size,height:size),display:true)
+    }
+    private func showCancel(_ visible: Bool) {
+        guard visible else {
+            if cancelPanel.parent != nil { panel.removeChildWindow(cancelPanel) }
+            cancelPanel.orderOut(nil)
+            cancelButton.hover(false)
+            return
+        }
+        placeCancel()
+        if cancelPanel.parent == nil { panel.addChildWindow(cancelPanel, ordered:.above) }
+        cancelPanel.orderFrontRegardless()
+    }
+    @objc func cancelTap() { session.cancel() }
     private func waitingBadge(_ visible: Bool) {
         guard visible else {
             if badge.parent != nil { panel.removeChildWindow(badge) }
@@ -97,7 +169,8 @@ final class Bubble: NSButton {
         badge.level = panel.level
         let screen = panel.screen?.visibleFrame ?? panel.frame
         let x = max(screen.minX,min(screen.maxX-82,panel.frame.midX-41))
-        let y = panel.frame.maxY+30 > screen.maxY ? panel.frame.minY-30 : panel.frame.maxY+4
+        // Below the bubble, or above it (clear of the X) at the bottom of the screen.
+        let y = panel.frame.minY-30 < screen.minY ? panel.frame.maxY+12 : panel.frame.minY-30
         badge.setFrameOrigin(NSPoint(x:x,y:y))
         panel.addChildWindow(badge, ordered:.above)
         badge.orderFrontRegardless()
@@ -129,6 +202,18 @@ final class Bubble: NSButton {
         button.target = self
         button.action = #selector(tap)
         panel.contentView = button
+        cancelButton.title = ""
+        cancelButton.isBordered = false
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelTap)
+        cancelButton.toolTip = "Cancel dictation"
+        cancelButton.setAccessibilityLabel("Cancel dictation")
+        cancelPanel.contentView = cancelButton
+        cancelPanel.isOpaque = false
+        cancelPanel.backgroundColor = .clear
+        cancelPanel.hidesOnDeactivate = false
+        cancelPanel.level = panel.level
+        cancelPanel.collectionBehavior = panel.collectionBehavior
         _ = panel.setFrameUsingName("Bubble")
         resize()
         panel.orderFrontRegardless()
@@ -149,11 +234,13 @@ final class Bubble: NSButton {
             frame.origin.y = max(area.minY,min(frame.minY,area.maxY-size))
             panel.setFrame(frame,display:true)
         }
+        if cancelPanel.isVisible { placeCancel() }
     }
     @objc func tap() { session.click() }
     func render(_ phase: Phase, _ message: String) {
         notice?.close()
         waitingBadge(phase == .waiting)
+        showCancel(phase == .listening || phase == .waiting)
         timer?.invalidate()
         button.phase = phase
         button.setAccessibilityLabel(message)
