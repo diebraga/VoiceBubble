@@ -166,8 +166,11 @@ enum Phase { case idle, starting, listening, waiting, success, error }
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), "AXFrontmost" as CFString, kCFBooleanTrue)
         return await until(1.5) { app.isActive }
     }
-    // Press one ChatGPT button for real, confirm its effect, then return to the user's app.
+    // Press one ChatGPT button for real and confirm its effect. ChatGPT stays behind the
+    // user's windows; it only comes forward briefly if it ignores the background press.
     private func operate(_ client: NSRunningApplication, _ find: () -> AXUIElement?, until done: () -> Bool) async -> Bool {
+        if let button = find(), await Composer.pressSpace(button, in: client), await until(2, done) { return true }
+        if done() { return true }
         let previous = frontmost()
         var ok = false
         if await bringForward(client), let button = find(), await Composer.pressSpace(button, in: client) {

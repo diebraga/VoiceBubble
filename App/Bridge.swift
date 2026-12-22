@@ -225,15 +225,14 @@ struct Composer {
         guard c != .start else { return nil }
         return Self.button(c, in: Self.nodes(window, limit: 1800))
     }
-    // ChatGPT acknowledges AXPress on its dictation buttons but ignores it, and it
-    // ignores keys while in the background. Focus the labelled button, then press
-    // Space. Never sent unless that exact button holds the keyboard focus.
+    // ChatGPT acknowledges AXPress on its dictation buttons but ignores it.
+    // Focus the labelled button, then send Space to ChatGPT only. This works while
+    // it stays in the background. Never sent unless that exact button has the focus.
     static func pressSpace(_ button: AXUIElement, in app: NSRunningApplication) async -> Bool {
-        let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetAttributeValue(button, "AXFocused" as CFString, kCFBooleanTrue)
         try? await Task.sleep(for: .milliseconds(120))
-        guard app.isActive, button.read("AXEnabled") as? Bool == true,
-              let focus = root.element("AXFocusedUIElement"), CFEqual(focus, button),
+        // A background app reports no focused element, so ask the button itself.
+        guard button.read("AXEnabled") as? Bool == true, button.read("AXFocused") as? Bool == true,
               let down = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: false) else { return false }
         for event in [down, up] {
