@@ -6,7 +6,11 @@ enum Phase { case idle, starting, listening, waiting, success, error }
 enum Engine: String, CaseIterable {
     case chatgpt, claude
     static var current: Engine {
-        get { Engine(rawValue: UserDefaults.standard.string(forKey: "engine") ?? "") ?? .chatgpt }
+        // Use the other app when the chosen one is not installed.
+        get {
+            let chosen = Engine(rawValue: UserDefaults.standard.string(forKey: "engine") ?? "") ?? .chatgpt
+            return chosen.installed ? chosen : allCases.first(where: \.installed) ?? chosen
+        }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "engine") }
     }
     var name: String { self == .chatgpt ? "ChatGPT" : "Claude" }
@@ -155,7 +159,7 @@ enum Engine: String, CaseIterable {
             found = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
         }
         guard token == generation else { return }
-        guard let client = found else { end("Open \(engine.name) first"); return }
+        guard let client = found else { end(engine.installed ? "Open \(engine.name) first" : "Install ChatGPT or Claude first"); return }
         chat = client
         if let front = frontmost() { Destination.expose(front) }
         // Electron may expose its document only after accessibility is requested.

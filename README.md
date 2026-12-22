@@ -4,7 +4,7 @@
 
 An experimental macOS accessibility app for people who find keyboard shortcuts or holding down a key difficult. One click to start dictation, another to finish. The aim is to insert the result at the original caret without sending a message.
 
-**Works with the ChatGPT and Claude desktop apps.** VoiceBubble uses the dictation built into either app. Hover over the bubble, click the wrench and pick the one that understands you best. ChatGPT is the default. You need at least one of them installed and signed in.
+**Works with the ChatGPT and Claude desktop apps.** VoiceBubble uses the dictation built into either app. Hover over the bubble, click the wrench and pick the one that understands you best. ChatGPT is the default. One of the two is enough: if the chosen app is not installed, VoiceBubble uses the other one automatically.
 
 VoiceBubble is an independent project. It relies on the accessibility interface of the installed ChatGPT or Claude desktop app. Compatibility depends on the app version and must be tested before relying on it. Keep your usual dictation tool available.
 
