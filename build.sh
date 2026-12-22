@@ -15,5 +15,16 @@ for n in 16 32 128 256 512; do
 done
 swift -module-cache-path "$CLANG_MODULE_CACHE_PATH" Tools/Icon.swift "$icons" "$out/Resources/VoiceBubble.icns"
 cp Info.plist "$out/"
-codesign --force --sign "${SIGN_IDENTITY:--}" .build/VoiceBubble.app
+# Use the same development identity for local updates so Accessibility can
+# recognize the app across rebuilds. An explicit SIGN_IDENTITY overrides it.
+if [ -z "${SIGN_IDENTITY:-}" ]; then
+  identities=$(security find-identity -v -p codesigning | awk '/"Apple Development:/ {print $2}')
+  if [ "$(echo "$identities" | grep -c .)" = 1 ]; then
+    SIGN_IDENTITY="$identities"
+  else
+    echo "No unique Apple Development identity. Ad hoc updates may require reauthorization." >&2
+    SIGN_IDENTITY=-
+  fi
+fi
+codesign --force --sign "$SIGN_IDENTITY" .build/VoiceBubble.app
 codesign --verify --strict .build/VoiceBubble.app

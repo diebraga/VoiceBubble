@@ -38,7 +38,7 @@ final class Bubble: NSButton {
         case .success: tint = .systemGreen; glyph = "checkmark"
         case .error: tint = .systemOrange; glyph = "exclamationmark"
         }
-        let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 4,dy: 4))
+        let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 5,dy: 5))
         NSColor(calibratedRed: 0.025, green: 0.05, blue: 0.12, alpha: 0.96).setFill()
         disk.fill()
         tint.withAlphaComponent(phase == .idle ? 0.35 : 1).setStroke()
@@ -53,7 +53,11 @@ final class Bubble: NSButton {
             }
         } else if let image = NSImage(systemSymbolName: glyph, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: d*0.34,weight: .semibold).applying(.init(paletteColors: [tint]))) {
-            image.draw(at: NSPoint(x: (d-image.size.width)/2,y: (d-image.size.height)/2), from: .zero, operation: .sourceOver, fraction: 1)
+            // NSButton uses flipped coordinates. Preserve the symbol's upright orientation.
+            let rect = NSRect(x: (d-image.size.width)/2, y: (d-image.size.height)/2,
+                              width: image.size.width, height: image.size.height)
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                       respectFlipped: true, hints: nil)
         }
     }
 }
@@ -63,12 +67,58 @@ final class Bubble: NSButton {
     let button = Bubble()
     let panel = NSPanel(contentRect: NSRect(x: 60,y: 120,width: 80,height: 80),
                         styleMask: [.nonactivatingPanel,.borderless], backing: .buffered, defer: false)
-    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
     let prefs = UserDefaults.standard
     var timer: Timer?
     var notice: NSPopover?
+    private let badge = NSPanel(contentRect: NSRect(x:0,y:0,width:82,height:26),
+                                styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
+    private func waitingBadge(_ visible: Bool) {
+        guard visible else {
+            if badge.parent != nil { panel.removeChildWindow(badge) }
+            badge.orderOut(nil)
+            return
+        }
+        let label = NSTextField(labelWithString:"Waiting")
+        label.font = .systemFont(ofSize:13, weight:.semibold)
+        label.textColor = .white
+        label.alignment = .center
+        label.frame = NSRect(x:0,y:5,width:82,height:17)
+        let base = NSView(frame:badge.frame)
+        base.wantsLayer = true
+        base.layer?.cornerRadius = 13
+        base.layer?.backgroundColor = NSColor(calibratedRed:0.22,green:0.11,blue:0.39,alpha:0.96).cgColor
+        base.addSubview(label)
+        badge.contentView = base
+        badge.isOpaque = false
+        badge.backgroundColor = .clear
+        badge.ignoresMouseEvents = true
+        badge.hidesOnDeactivate = false
+        badge.level = panel.level
+        let screen = panel.screen?.visibleFrame ?? panel.frame
+        let x = max(screen.minX,min(screen.maxX-82,panel.frame.midX-41))
+        let y = panel.frame.maxY+30 > screen.maxY ? panel.frame.minY-30 : panel.frame.maxY+4
+        badge.setFrameOrigin(NSPoint(x:x,y:y))
+        panel.addChildWindow(badge, ordered:.above)
+        badge.orderFrontRegardless()
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        resize()
+        panel.orderFrontRegardless()
+        return true
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        prefs.register(defaults: ["size":80,"meter":true])
+        session.remember(NSWorkspace.shared.frontmostApplication)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector:#selector(activated(_:)), name:NSWorkspace.didActivateApplicationNotification, object:nil)
+        let mainMenu = NSMenu()
+        let appMenu = NSMenu(title: "VoiceBubble")
+        let root = NSMenuItem()
+        mainMenu.addItem(root)
+        root.submenu = appMenu
+        appMenu.addItem(withTitle: "Quit VoiceBubble", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        mainMenu.addItem(settings)
+        NSApp.mainMenu = mainMenu
+        prefs.register(defaults: ["size":56,"meter":true])
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.level = .floating
@@ -82,10 +132,13 @@ final class Bubble: NSButton {
         _ = panel.setFrameUsingName("Bubble")
         resize()
         panel.orderFrontRegardless()
-        status.button?.image = NSImage(systemSymbolName:"waveform", accessibilityDescription:"VoiceBubble")
         session.display = { [weak self] phase, message in self?.render(phase,message) }
         render(.idle,"Start dictation")
     }
+    @objc func activated(_ note:Notification) {
+        session.remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { button.menu }
     func resize() {
         let size = CGFloat(max(48,min(120,prefs.integer(forKey:"size"))))
         panel.setContentSize(NSSize(width:size,height:size))
@@ -100,11 +153,11 @@ final class Bubble: NSButton {
     @objc func tap() { session.click() }
     func render(_ phase: Phase, _ message: String) {
         notice?.close()
+        waitingBadge(phase == .waiting)
         timer?.invalidate()
         button.phase = phase
         button.setAccessibilityLabel(message)
         button.toolTip = message
-        status.button?.toolTip = message
         button.levels = Array(repeating:0,count:5)
         button.needsDisplay = true
         if phase == .listening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && prefs.bool(forKey:"meter") {
@@ -132,13 +185,16 @@ final class Bubble: NSButton {
     }
     func menu() {
         let m = NSMenu()
+        let permission = AXIsProcessTrusted() ? "Accessibility: enabled" : "Accessibility: required"
+        m.addItem(withTitle: permission, action: nil, keyEquivalent: "")
+        m.addItem(.separator())
         func add(_ title:String,_ key:String,_ checked:Bool = false) {
             let item = m.addItem(withTitle:title,action:#selector(option(_:)),keyEquivalent:"")
             item.target = self; item.representedObject = key
             item.state = checked ? .on : .off
         }
         if [.listening,.starting,.waiting].contains(session.phase) { add("Cancel transfer","cancel") }
-        for size in [48,64,80,96,120] { add("\(size) pt",String(size),size == prefs.integer(forKey:"size")) }
+        for size in [48,56,64,80,96,120] { add("\(size) pt",String(size),size == prefs.integer(forKey:"size")) }
         m.addItem(.separator())
         for (title,key) in [("Lock position","locked"),("Voice animation","meter"),("Sound cues","sounds")] {
             add(title,key,prefs.bool(forKey:key))
@@ -151,7 +207,7 @@ final class Bubble: NSButton {
         add("Launch at login","login",SMAppService.mainApp.status == .enabled)
         add("Reset position","reset")
         add("Quit VoiceBubble","quit")
-        status.menu = m
+        settings.submenu = m.copy() as? NSMenu
         button.menu = m
     }
     @objc func option(_ item:NSMenuItem) {
