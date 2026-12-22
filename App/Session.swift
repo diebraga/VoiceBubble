@@ -58,7 +58,12 @@ enum Phase { case idle, starting, listening, waiting, success, error }
                 if front?.processIdentifier != r.client.processIdentifier, r.source.active(r.client),
                    let editor = r.source.resultField(), editor.value == r.text {
                     show(.waiting, "Inserting")
-                    Task { await deliver(token, r.text, editor, r.source, r.client, front.flatMap { Destination($0) }) }
+                    Task {
+                        var target: Destination?
+                        if let front { target = await Destination.find(front) }
+                        guard token == generation else { return }
+                        await deliver(token, r.text, editor, r.source, r.client, target)
+                    }
                     return
                 }
             }
@@ -114,6 +119,7 @@ enum Phase { case idle, starting, listening, waiting, success, error }
         guard token == generation else { return }
         guard let client = found else { end("Open ChatGPT first"); return }
         chat = client
+        if let front = frontmost() { Destination.expose(front) }
         let root = AXUIElementCreateApplication(client.processIdentifier)
         // Electron may expose its document only after accessibility is requested.
         if client.bundleIdentifier == "com.openai.codex" {
@@ -196,7 +202,7 @@ enum Phase { case idle, starting, listening, waiting, success, error }
         // stale work before pressing any button or inserting text.
         let target = await Task.detached { () -> Destination? in
             guard !inChat, let front, front.isActive else { return nil }
-            return Destination(front)
+            return await Destination.find(front)
         }.value
         guard generation == token else { return }
         destination = target

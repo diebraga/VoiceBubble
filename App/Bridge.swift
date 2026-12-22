@@ -46,6 +46,20 @@ struct Destination {
         }
         return root.element("AXFocusedUIElement")
     }
+    // Electron apps (Claude, VS Code, Slack...) hide their fields until asked. Others ignore this.
+    static func expose(_ app: NSRunningApplication) {
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
+                                     "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+    // The field tree is built asynchronously, so allow it a moment.
+    static func find(_ app: NSRunningApplication) async -> Destination? {
+        expose(app)
+        for _ in 0..<10 {
+            if let found = Destination(app) { return found }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return nil
+    }
     init?(_ app: NSRunningApplication) {
         guard let field = Self.focus(app), let original = field.snapshot else { return nil }
         self.app = app
