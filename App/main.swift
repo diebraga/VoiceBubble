@@ -1,0 +1,189 @@
+import Cocoa
+import ServiceManagement
+
+final class Bubble: NSButton {
+    var phase = Phase.idle
+    var levels = Array(repeating: CGFloat(0), count: 5)
+    var dragStart = NSPoint.zero
+    var moved = false
+    var locked: Bool { UserDefaults.standard.bool(forKey: "locked") }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        dragStart = event.locationInWindow
+        moved = false
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard !locked, let window else { return }
+        let p = event.locationInWindow
+        if !moved && hypot(p.x-dragStart.x,p.y-dragStart.y) < 10 { return }
+        moved = true
+        let mouse = NSEvent.mouseLocation
+        let proposed = NSRect(origin: NSPoint(x: mouse.x-dragStart.x,y: mouse.y-dragStart.y),size: window.frame.size)
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) }
+        window.setFrame(window.constrainFrameRect(proposed, to: screen), display: true)
+    }
+    override func mouseUp(with event: NSEvent) {
+        if moved { window?.saveFrame(usingName: "Bubble"); return }
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { performClick(nil) }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let d = bounds.width
+        let tint: NSColor
+        let glyph: String
+        switch phase {
+        case .idle: tint = .white; glyph = "mic.fill"
+        case .listening: tint = .systemMint; glyph = "stop.fill"
+        case .starting: tint = .systemMint; glyph = "ellipsis"
+        case .waiting: tint = .systemPurple; glyph = "hourglass"
+        case .success: tint = .systemGreen; glyph = "checkmark"
+        case .error: tint = .systemOrange; glyph = "exclamationmark"
+        }
+        let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 4,dy: 4))
+        NSColor(calibratedRed: 0.025, green: 0.05, blue: 0.12, alpha: 0.96).setFill()
+        disk.fill()
+        tint.withAlphaComponent(phase == .idle ? 0.35 : 1).setStroke()
+        disk.lineWidth = 2
+        disk.stroke()
+        if phase == .listening && levels.contains(where: { $0 > 0 }) {
+            tint.setFill()
+            for i in 0..<5 {
+                let h = d * (0.09 + 0.42 * levels[i])
+                let r = NSRect(x: d * (0.47 + CGFloat(i-2) * 0.1), y: (d-h)/2, width: d*0.06, height: h)
+                NSBezierPath(roundedRect: r,xRadius: d*0.03,yRadius: d*0.03).fill()
+            }
+        } else if let image = NSImage(systemSymbolName: glyph, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: d*0.34,weight: .semibold).applying(.init(paletteColors: [tint]))) {
+            image.draw(at: NSPoint(x: (d-image.size.width)/2,y: (d-image.size.height)/2), from: .zero, operation: .sourceOver, fraction: 1)
+        }
+    }
+}
+
+@MainActor final class Controller: NSObject, NSApplicationDelegate {
+    let session = Session()
+    let button = Bubble()
+    let panel = NSPanel(contentRect: NSRect(x: 60,y: 120,width: 80,height: 80),
+                        styleMask: [.nonactivatingPanel,.borderless], backing: .buffered, defer: false)
+    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let prefs = UserDefaults.standard
+    var timer: Timer?
+    var notice: NSPopover?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        prefs.register(defaults: ["size":80,"meter":true])
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+        button.title = ""
+        button.isBordered = false
+        button.target = self
+        button.action = #selector(tap)
+        panel.contentView = button
+        _ = panel.setFrameUsingName("Bubble")
+        resize()
+        panel.orderFrontRegardless()
+        status.button?.image = NSImage(systemSymbolName:"waveform", accessibilityDescription:"VoiceBubble")
+        session.display = { [weak self] phase, message in self?.render(phase,message) }
+        render(.idle,"Start dictation")
+    }
+    func resize() {
+        let size = CGFloat(max(48,min(120,prefs.integer(forKey:"size"))))
+        panel.setContentSize(NSSize(width:size,height:size))
+        var frame = panel.frame
+        if let s = panel.screen ?? NSScreen.main {
+            let area = s.visibleFrame
+            frame.origin.x = max(area.minX,min(frame.minX,area.maxX-size))
+            frame.origin.y = max(area.minY,min(frame.minY,area.maxY-size))
+            panel.setFrame(frame,display:true)
+        }
+    }
+    @objc func tap() { session.click() }
+    func render(_ phase: Phase, _ message: String) {
+        notice?.close()
+        timer?.invalidate()
+        button.phase = phase
+        button.setAccessibilityLabel(message)
+        button.toolTip = message
+        status.button?.toolTip = message
+        button.levels = Array(repeating:0,count:5)
+        button.needsDisplay = true
+        if phase == .listening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && prefs.bool(forKey:"meter") {
+            timer = Timer.scheduledTimer(timeInterval:0.055,target:self,selector:#selector(tick),userInfo:nil,repeats:true)
+        }
+        if phase == .error || message.contains("Clear ChatGPT") {
+            let pop = NSPopover()
+            let vc = NSViewController()
+            let label = NSTextField(wrappingLabelWithString:message)
+            label.frame = NSRect(x:12,y:8,width:225,height:60)
+            vc.view = NSView(frame:NSRect(x:0,y:0,width:249,height:76))
+            vc.view.addSubview(label)
+            pop.contentViewController = vc
+            pop.behavior = .transient
+            pop.show(relativeTo:button.bounds,of:button,preferredEdge:.maxY)
+            notice = pop
+        }
+        if prefs.bool(forKey:"sounds") && [.listening,.success,.error].contains(phase) { NSSound.beep() }
+        menu()
+    }
+    @objc func tick() {
+        button.levels.removeFirst()
+        button.levels.append(max(0.001,CGFloat(session.meter.volume)))
+        button.needsDisplay = true
+    }
+    func menu() {
+        let m = NSMenu()
+        func add(_ title:String,_ key:String,_ checked:Bool = false) {
+            let item = m.addItem(withTitle:title,action:#selector(option(_:)),keyEquivalent:"")
+            item.target = self; item.representedObject = key
+            item.state = checked ? .on : .off
+        }
+        if [.listening,.starting,.waiting].contains(session.phase) { add("Cancel transfer","cancel") }
+        for size in [48,64,80,96,120] { add("\(size) pt",String(size),size == prefs.integer(forKey:"size")) }
+        m.addItem(.separator())
+        for (title,key) in [("Lock position","locked"),("Voice animation","meter"),("Sound cues","sounds")] {
+            add(title,key,prefs.bool(forKey:key))
+        }
+        if prefs.bool(forKey:"meter") {
+            for n in [0,5,10,20] {
+                add(n == 0 ? "Manual stop" : "Stop after \(n)s of silence", "quiet-\(n)",prefs.integer(forKey:"silence") == n)
+            }
+        }
+        add("Launch at login","login",SMAppService.mainApp.status == .enabled)
+        add("Reset position","reset")
+        add("Quit VoiceBubble","quit")
+        status.menu = m
+        button.menu = m
+    }
+    @objc func option(_ item:NSMenuItem) {
+        guard let key = item.representedObject as? String else { return }
+        if key.hasPrefix("quiet-"), let n = Int(key.dropFirst(6)) {
+            prefs.set(n,forKey:"silence")
+            menu()
+            return
+        }
+        switch key {
+        case "cancel": session.cancel()
+        case "quit": NSApp.terminate(nil)
+        case "reset": panel.center(); panel.saveFrame(usingName:"Bubble")
+        case "login":
+            do {
+                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+                else { try SMAppService.mainApp.register() }
+            } catch { SMAppService.openSystemSettingsLoginItems() }
+        default:
+            if let size = Int(key) { prefs.set(size,forKey:"size"); resize() }
+            else {
+                prefs.set(!prefs.bool(forKey:key),forKey:key)
+                if key == "meter" && !prefs.bool(forKey:key) { session.meter.stop(); timer?.invalidate(); button.levels = Array(repeating:0,count:5); button.needsDisplay = true }
+            }
+        }
+        menu()
+    }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let controller = Controller()
+    app.delegate = controller
+    withExtendedLifetime(controller) { app.run() }
+}
