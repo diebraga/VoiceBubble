@@ -218,7 +218,8 @@ final class Bubble: HoverButton {
         }
     }
     private func engineView() -> NSView {
-        let view = NSView(frame: NSRect(x:0,y:0,width:220,height:134))
+        let rows = Engine.allCases.count
+        let view = NSView(frame: NSRect(x:0,y:0,width:220,height:CGFloat(38 + rows*48)))
         view.wantsLayer = true
         view.layer?.cornerRadius = 14
         view.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.08, blue: 0.15, alpha: 0.98).cgColor
@@ -227,11 +228,11 @@ final class Bubble: HoverButton {
         let title = NSTextField(labelWithString: "Dictate with")
         title.font = .systemFont(ofSize: 12, weight: .medium)
         title.textColor = NSColor.white.withAlphaComponent(0.65)
-        title.frame = NSRect(x:22,y:108,width:180,height:16)
+        title.frame = NSRect(x:22,y:view.frame.height-26,width:180,height:16)
         view.addSubview(title)
         for (i,engine) in Engine.allCases.enumerated() {
             let row = EngineRow(engine)
-            row.frame = NSRect(x:8,y:CGFloat(56-i*48),width:204,height:44)
+            row.frame = NSRect(x:8,y:CGFloat(8+(rows-1-i)*48),width:204,height:44)
             row.target = self
             row.action = #selector(pickEngine(_:))
             view.addSubview(row)

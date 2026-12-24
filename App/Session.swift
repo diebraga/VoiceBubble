@@ -4,7 +4,7 @@ enum Phase { case idle, starting, listening, waiting, success, error }
 
 // The app whose own dictation does the transcription.
 enum Engine: String, CaseIterable {
-    case chatgpt, claude
+    case chatgpt, claude, gemini
     static var current: Engine {
         // Use the other app when the chosen one is not installed.
         get {
@@ -13,10 +13,14 @@ enum Engine: String, CaseIterable {
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "engine") }
     }
-    var name: String { self == .chatgpt ? "ChatGPT" : "Claude" }
-    var ids: [String] { self == .chatgpt ? ["com.openai.codex","com.openai.chat"] : ["com.anthropic.claudefordesktop"] }
+    var name: String { switch self { case .chatgpt: "ChatGPT"; case .claude: "Claude"; case .gemini: "Gemini" } }
+    var ids: [String] { switch self {
+        case .chatgpt: ["com.openai.codex","com.openai.chat"]
+        case .claude: ["com.anthropic.claudefordesktop"]
+        case .gemini: [GeminiControls.bundle]
+        } }
     var installed: Bool { ids.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil } }
-    // Claude has no cancel button: stop, then discard the text.
+    // Claude and Gemini have no cancel button: stop, then discard the text.
     var cancelCommand: Command { self == .chatgpt ? .cancel : .finish }
     func press(_ button: AXUIElement, in app: NSRunningApplication) async -> Bool {
         if self == .chatgpt { return await Composer.pressSpace(button, in: app) }
@@ -109,7 +113,7 @@ enum Engine: String, CaseIterable {
         generation += 1
         let token = generation
         // Claude writes while listening, and either app may still deliver once stopped.
-        let expectsText = engine == .claude || phase == .waiting
+        let expectsText = engine != .chatgpt || phase == .waiting
         deadline?.cancel()
         meter.stop()
         show(.starting, "Cancelling")
@@ -153,13 +157,20 @@ enum Engine: String, CaseIterable {
             return
         }
         var found = engine.ids.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
-        if found == nil, let url = engine.ids.compactMap({NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)}).first {
+        // Gemini keeps running without a window (closed, or in its mini chat). Opening it again restores one.
+        if found.flatMap(Composer.mainWindow) == nil, let url = found?.bundleURL ?? engine.ids.compactMap({NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)}).first {
+            let previous = frontmost()
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
             found = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            if let app = found, await until(8, { Composer.mainWindow(app) != nil }),
+               let previous, previous != app, await until(1, { app.isActive }) {
+                // Gemini comes forward even when asked not to. Give the user's field back.
+                _ = await bringForward(previous)
+            }
         }
         guard token == generation else { return }
-        guard let client = found else { end(engine.installed ? "Open \(engine.name) first" : "Install ChatGPT or Claude first"); return }
+        guard let client = found else { end(engine.installed ? "Open \(engine.name) first" : "Install ChatGPT, Claude or Gemini first"); return }
         chat = client
         if let front = frontmost() { Destination.expose(front) }
         // Electron may expose its document only after accessibility is requested.
@@ -193,8 +204,9 @@ enum Engine: String, CaseIterable {
             }
         }
         guard let w = Composer.mainWindow(client) else { end("Restore the \(engine.name) window."); return }
-        if Composer.button(.start, in: Composer.nodes(w,limit:1800)) == nil {
-            end("Dictate unavailable. Check the \(engine.name) microphone.")
+        let tree = Composer.nodes(w,limit:1800)
+        if (engine == .gemini ? Composer.geminiButton(.start, in: tree) : Composer.button(.start, in: tree)) == nil {
+            end("Dictate unavailable. Check that you are signed in to \(engine.name) and its microphone is on.")
         } else {
             end("Cannot find the \(engine.name) message box.")
         }
@@ -229,7 +241,7 @@ enum Engine: String, CaseIterable {
         deadline = Task {
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard generation == token, phase == .waiting else { return }
-            end(stopConfirmed ? "No transcript received. Check the \(engine.name) draft and microphone."
+            end(stopConfirmed ? "No transcript received. Check your connection and the \(engine.name) draft and microphone."
                               : "Could not confirm stop. Check the \(engine.name) microphone.")
         }
     }

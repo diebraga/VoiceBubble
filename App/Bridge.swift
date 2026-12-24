@@ -113,6 +113,7 @@ struct Composer {
     let anchors: [AXUIElement]
     let originalRole: String
     let draft: String
+    let isGemini: Bool
 
     static func mainWindow(_ app: NSRunningApplication) -> AXUIElement? {
         let root = AXUIElementCreateApplication(app.processIdentifier)
@@ -150,9 +151,20 @@ struct Composer {
         }
         return matches.count == 1 ? matches.first : nil
     }
+    static func geminiButton(_ command: Command, in nodes: [AXUIElement]) -> AXUIElement? {
+        let matches = nodes.filter { node in
+            guard let id = node.read("AXIdentifier") as? String,
+                  GeminiControls.matches(command, id: id),
+                  node.read("AXRole") as? String == "AXButton" else { return false }
+            return node.read("AXEnabled") as? Bool == true
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
     init?(_ app: NSRunningApplication) {
-        guard let w = Self.mainWindow(app),
-              let b = Self.button(.start, in: Self.nodes(w, limit: 1800)) else { return nil }
+        isGemini = app.bundleIdentifier == GeminiControls.bundle
+        guard let w = Self.mainWindow(app) else { return nil }
+        let tree = Self.nodes(w, limit: 1800)
+        guard let b = isGemini ? Self.geminiButton(.start, in: tree) : Self.button(.start, in: tree) else { return nil }
         var parent = b
         for _ in 0..<8 {
             guard let p = parent.element("AXParent") else { break }
@@ -199,12 +211,13 @@ struct Composer {
                 }
             }
             if ComposerRecovery.editorIndex(roles: [role], originalRole: originalRole,
-                hasDictate: Self.button(.start, in: nodes) != nil, hasSend: send,
-                recording: Self.button(.finish, in: nodes, local: true) != nil) != nil { return editor }
+                hasDictate: isGemini ? Self.geminiButton(.start, in: nodes) != nil : Self.button(.start, in: nodes) != nil, hasSend: send,
+                recording: (isGemini ? Self.geminiButton(.finish, in: nodes) : Self.button(.finish, in: nodes, local: true)) != nil) != nil { return editor }
         }
         return nil
     }
     func recordingVisible() -> Bool {
+        if isGemini { return control(.finish) != nil }
         for anchor in anchors {
             let nodes = Self.nodes(anchor, limit: 130)
             guard nodes.count < 130 else { continue }
@@ -215,6 +228,7 @@ struct Composer {
         return false
     }
     func finishButton(_ app: NSRunningApplication) -> AXUIElement? {
+        if isGemini { return control(.finish) }
         if let b = control(.finish) { return b }
         // Some versions expose the recording action in the application menu.
         // Only accept explicit dictation actions, never a generic Stop or Send.
@@ -235,6 +249,9 @@ struct Composer {
         return CFEqual(w, window)
     }
     func control(_ c: Command) -> AXUIElement? {
+        if isGemini {
+            return Self.geminiButton(c, in: Self.nodes(container, limit: 130))
+        }
         for anchor in anchors {
             let elements = Self.nodes(anchor, limit: 130)
             guard elements.count < 130 else { continue }

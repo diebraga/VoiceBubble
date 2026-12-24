@@ -98,4 +98,9 @@ do {
     check(added("Salut", "") == nil)
     check(Dictated(before: "👍 ok", after: "👍 ok oui")?.range == NSRange(location: 5, length: 4))
 }
+for id in ["mic_button", "recording_stop_button", "send_button", "stc_button", ""] {
+    check(GeminiControls.matches(.start, id:id) == (id == "mic_button"))
+    check(GeminiControls.matches(.finish, id:id) == (id == "recording_stop_button"))
+    check(!GeminiControls.matches(.cancel, id:id))
+}
 print("\(count) checks passed")

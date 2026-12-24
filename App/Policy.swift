@@ -140,3 +140,14 @@ enum ComposerRecovery {
         return 0
     }
 }
+
+enum GeminiControls {
+    static let bundle = "com.google.GeminiMacOS"
+    static func matches(_ command: Command, id: String) -> Bool {
+        switch command {
+        case .start: return id == "mic_button"
+        case .finish: return id == "recording_stop_button"
+        case .cancel: return false
+        }
+    }
+}
