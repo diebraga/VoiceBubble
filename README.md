@@ -4,11 +4,11 @@
 
 <img src="demo.gif" width="600" alt="Demo: click the bubble, speak, click again, and the dictated text appears in a TextEdit document">
 
-An experimental macOS accessibility app for people who find keyboard shortcuts or holding down a key difficult. One click to start dictation, another to finish. The aim is to insert the result at the original caret without sending a message.
+A free, experimental macOS accessibility app, made to help people with quadriplegia, RSI or another condition that makes keyboard shortcuts or holding down a key difficult. One click to start dictation, another to finish. The aim is to insert the result at the original caret without sending a message.
 
-**Works with the ChatGPT, Claude and Gemini desktop apps.** VoiceBubble uses the dictation built into the selected app. Hover over the bubble, click the wrench and pick the one that understands you best. ChatGPT is the default. One of the three is enough: if the chosen app is not installed, VoiceBubble uses another one automatically.
+**Works with the ChatGPT, Claude and Gemini desktop apps.** **No API key is needed.** VoiceBubble uses the dictation already built into the selected app, with your own account, and has no speech model of its own. Hover over the bubble, click the wrench and pick the one that understands you best. ChatGPT is the default. One of the three is enough: if the chosen app is not installed, VoiceBubble uses another one automatically.
 
-VoiceBubble is an independent project. It relies on the accessibility interface of the installed ChatGPT, Claude or Gemini desktop app. Compatibility depends on the app version and must be tested before relying on it. Keep your usual dictation tool available.
+VoiceBubble is an independent accessibility project. It is meant for dictating your own text, not for bulk automation or for getting around limits. You remain responsible for following the terms of the app you choose. It relies on the accessibility interface of the installed ChatGPT, Claude or Gemini desktop app. Compatibility depends on the app version and must be tested before relying on it. Keep your usual dictation tool available.
 
 **Gemini:** sign in to the Gemini app for Mac first. If Gemini has no open window, VoiceBubble reopens it and returns to your app. If the microphone is missing, open a new chat without discarding existing work. Cancel stops the microphone and attempts to remove only the new transcription. Dictation was tested with synthetic English speech in December 2026. Losing the network and being signed out of Gemini have not been tested.
 
