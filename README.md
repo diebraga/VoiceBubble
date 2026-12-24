@@ -2,6 +2,8 @@
 
 <img src="VoiceBubble.png" width="112" alt="Mint microphone with five sound bars">
 
+<img src="demo.gif" width="600" alt="Demo: click the bubble, speak, click again, and the dictated text appears in a TextEdit document">
+
 An experimental macOS accessibility app for people who find keyboard shortcuts or holding down a key difficult. One click to start dictation, another to finish. The aim is to insert the result at the original caret without sending a message.
 
 **Works with the ChatGPT, Claude and Gemini desktop apps.** VoiceBubble uses the dictation built into the selected app. Hover over the bubble, click the wrench and pick the one that understands you best. ChatGPT is the default. One of the three is enough: if the chosen app is not installed, VoiceBubble uses another one automatically.
