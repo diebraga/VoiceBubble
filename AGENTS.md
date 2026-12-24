@@ -132,9 +132,9 @@ If recording may still be running, check the microphone indicator and stop it in
 
 ## A button is not recognized
 
-ChatGPT and Claude buttons are found by their name. Only English, French and Portuguese names are included, and only English was checked in the live apps. Gemini uses the identifiers `mic_button` and `recording_stop_button`, whatever the language.
+ChatGPT and Claude buttons are found by their name. The names for the 65 ChatGPT interface languages and the languages Claude ships are included in `App/Policy.swift`, copied from the apps' own translations in December 2026. Only English was checked in the live apps. Gemini uses the identifiers `mic_button` and `recording_stop_button`, whatever the language.
 
-1. Update the engine and try again. If its interface is in another language, offer to use an included language or another engine.
+1. Update the engine and try again. If it still fails, offer another engine or the English interface.
 2. Otherwise read the exact name of the start, stop and cancel buttons, with Accessibility Inspector or from the user. Do not guess or translate them.
 3. Changing the code needs the user's agreement. Add the exact names in `App/Policy.swift` with a check in `Tests/main.swift`. **Never match part of a name, click by position, or loosen the rules that refuse Send buttons or two possible matches.** Pressing the wrong button can send a private message.
 4. Run `./build.sh`, repeat step 6, and suggest a pull request so other people get the fix. Never include conversation text, names or audio.

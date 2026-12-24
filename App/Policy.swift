@@ -52,6 +52,52 @@ struct Dictated: Equatable {
     }
 }
 
+// Exact names used by ChatGPT (65 languages) and Claude for Mac, read from the
+// apps' own translations in December 2026. Compare whole names only.
+enum Labels {
+    static func set(_ list: String) -> Set<String> { Set(list.split(separator: "|").map { $0.lowercased() }) }
+    static let start = set("""
+chép lời|detta|dicta|dictar|dictate|dictează|\
+dicter|dicteren|diktat|dikte|dikte et|dikteeri|\
+dikter|diktera|diktieren|diktiraj|dikto|diktovanie|\
+diktování|diktuoti|diktálás|diktēšana|ditar|dyktuj|\
+imlak|lesa upp|mag-dictate|narek|sanele|toa imla|\
+yeedhi|υπαγόρευση|айтып жаздыру|диктирај|диктовать|диктувайте|\
+диктувати|хэлж бичүүлэх|թելադրել|إملاء|تایپ صوتی|دیکته کردن|\
+ڈکٹیٹ کریں|डिक्टेट करा|डिक्टेट करें|बोलकर लिखें|ডিকটেশন দিন|ਡਿਕਟੇਟ ਕਰੋ|\
+ડિક્ટેટ કરો|சொல்வதெழுது|డిక్టేట్|ಡಿಕ್ಟೇಟ್|ഡിക്റ്റേറ്റ്|เขียนตามคำบอก|\
+စကားမှ စာသားသို့|კარნახი|በቃል አስጽፍ|听写|聽寫|音声入力|\
+받아쓰기|음성 입력
+""")
+    static let finish = set("""
+arresta dettatura|arrêter la dictée|atura el dictat|beigt diktēšanu|concluir ditado|detener dictado|\
+diktat beenden|diktat stoppen|dikteyi durdur|diktálás leállítása|dừng chép chính tả|finalizar dictado|\
+hentikan dikte|hentikan imlak|hentikan pendiktean|ihinto ang dictation|interromper ditado|interrompi dettatura|\
+jooji yeedhiska|lopeta sanelu|lõpeta dikteerimine|ndalo diktimin|oprește dictarea|parar ditado|\
+prekini diktiranje|przestań dyktować|selesaikan dikte|sitisha imla|sluta diktera|stabdyti diktavimą|\
+stop dictation|stop diktering|stopp diktat|stoppen met dicteren|stöðva upplestur|termina dettatura|\
+terminer la dictée|ukončit diktování|ustavi narek|zastaviť diktovanie|zaustavi diktiranje|διακοπή υπαγόρευσης|\
+айтып жаздыруды тоқтату|запри диктат|зупинити диктування|остановить диктовку|прекини диктирање|спри диктуването|\
+яриа бичвэрийг зогсоох|դադարեցնել թելադրելը|إيقاف الإملاء|توقف تایپ صوتی|ڈکٹیشن روکیں|डिक्टेशन पूरा करें|\
+डिक्टेशन बंद करें|श्रुतलेखन थांबवा|ডিক্টেশন বন্ধ করুন|ਲਿਖਵਾਉਣਾ ਬੰਦ ਕਰੋ|ડિક્ટેશન બંધ કરો|சொல்வதெழுதலை நிறுத்து|\
+డిక్టేషన్‌ను ఆపు|ಡಿಕ್ಟೇಷನ್ ನಿಲ್ಲಿಸಿ|ഡിക്റ്റേഷൻ നിർത്തുക|หยุดเขียนตามคำบอก|အသံဖြင့်ပြောသည်ကိုရေးခြင်း ရပ်ရန်|კარნახის შეწყვეტა|\
+በቃል ማስጻፍ አቁም|停止口述|停止听写|停止聽寫|音声入力を停止|音声入力を完了|\
+받아쓰기 완료|음성 입력 중지
+""")
+    static let cancel = set("""
+annuler la dictée|annulla dettatura|annuller diktering|anulează dictarea|anulo diktimin|anuluj dyktowanie|\
+atcelt diktēšanu|atšaukti diktavimą|avbryt diktering|batalkan dikte|batalkan imlak|cancel dictation|\
+cancelar dictado|cancelar ditado|cancel·la el dictat|dicteren annuleren|diktat abbrechen|dikteyi iptal et|\
+diktálás megszakítása|ghairi imla|huỷ nhập bằng giọng nói|hætta við umritun|i-cancel ang dictation|jooji qorista hadalka|\
+otkaži diktiranje|peruuta sanelu|prekliči narekovanje|tühista dikteerimine|zrušit diktování|zrušiť diktovanie|\
+ακύρωση υπαγόρευσης|дауыспен теруден бас тарту|откажи диктат|откажи диктирање|отказ на диктовка|отменить диктовку|\
+скасувати диктування|цээжээр бичих үйлдлийг цуцлах|չեղարկել թելադրումը|إلغاء الإملاء|لغو دیکته|ڈکٹیشن منسوخ کریں|\
+डिक्टेशन कैंसल करें|श्रुतलेखन रद्द करा|ডিক্টেশন বাতিল করুন|ਡਿਕਟੇਸ਼ਨ ਰੱਦ ਕਰੋ|ડિક્ટેશન રદ કરો|குரல் வழி உள்ளீட்டை ரத்துசெய்|\
+డిక్టేషన్‌ను రద్దు చేయి|ಡಿಕ್ಟೇಷನ್ ರದ್ದುಮಾಡಿ|ഡിക്റ്റേഷൻ റദ്ദാക്കുക|ยกเลิกการพิมพ์ตามคำบอก|စကားပြောထည့်သွင်းမှုကို ပယ်ဖျက်|კარნახის გაუქმება|\
+የድምፅ ማስገባትን ይሰርዙ|取消听写|取消聽寫|音声入力をキャンセル|받아쓰기 취소
+""")
+}
+
 enum Command {
     case start, finish, cancel
     init?(_ label: String) {
@@ -65,7 +111,11 @@ enum Command {
              "stop recording", "finish recording", "confirm recording", "accept dictation", "end dictation", "arrêter la dictée", "terminer la dictée", "transcrire",
              "parar ditado", "transcrever": self = .finish
         case "cancel dictation", "cancel recording", "annuler la dictée", "cancelar ditado": self = .cancel
-        default: return nil
+        default:
+            if Labels.start.contains(key) { self = .start }
+            else if Labels.finish.contains(key) { self = .finish }
+            else if Labels.cancel.contains(key) { self = .cancel }
+            else { return nil }
         }
     }
 }
